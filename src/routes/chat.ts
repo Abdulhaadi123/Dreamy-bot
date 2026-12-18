@@ -7,6 +7,7 @@ import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import db from "../lib/db";
 import { zValidator } from "../utils/validator-wrapper";
 import { sendResponse } from "../utils/response";
+import { withAppSafeAnalysisLists } from "../utils/dreamLogResponse";
 import { verifyToken } from "../middleware/verifyToken";
 import { handleChatExport, ExportError } from "../services/exportChat";
 
@@ -32,6 +33,7 @@ import {
   historySchema,
   querySchema,
   searchSchema,
+  forceInsightSchema,
 } from "../schemas/chat.schema";
 
 interface objectData {
@@ -325,6 +327,7 @@ router.get(
           visualSymbols: true,
           tones: true,
           createdAt: true,
+          isFullContent: true,
         },
       });
 
@@ -332,7 +335,7 @@ router.get(
         res,
         200,
         "Memories and dream logs fetched successfully",
-        { memories, dreamLogs }
+        { memories, dreamLogs: dreamLogs.map(withAppSafeAnalysisLists) }
       );
     } catch (error: any) {
       console.log(error);
@@ -377,6 +380,7 @@ router.get(
           visualSymbols: true,
           tones: true,
           createdAt: true,
+          isFullContent: true,
         },
       });
 
@@ -434,6 +438,41 @@ router.post(
         model: "",
       };
 
+      // Set PROCESSING status before AI calls so frontend knows it's in progress
+      await db.chatSession.update({
+        where: { sessionId, userId: userPayload.id },
+        data: { statusCode: "processing" },
+      });
+
+      if (foundChat.type === "dream_description") {
+        const existingDraft = await db.dreamLog.findFirst({
+          where: { userId: userPayload.id, chatSessionId: foundChat.id },
+        });
+
+        if (!existingDraft) {
+          const firstUserMsg = messages.find((m: any) => m.isUser);
+          const dreamEntryText = firstUserMsg ? firstUserMsg.query : "NA";
+
+          await db.dreamLog.create({
+            data: {
+              userId: userPayload.id,
+              chatSessionId: foundChat.id,
+              title: "Dream - " + moment().tz(foundUser.timeZone).format("DD MMM YYYY"),
+              shortText: "NA",
+              dreamEntry: dreamEntryText,
+              summarizedAnalysis: "NA",
+              thoughtReflection: "NA",
+              alignedAction: "NA",
+              description: "NA",
+              themes: [],
+              visualSymbols: [],
+              tones: [],
+              isFullContent: false,
+            },
+          });
+        }
+      }
+
       const summarizePromise = aiClient.post(`/chat/summarize`, payload);
 
       const analyzePromise: Promise<any> =
@@ -449,6 +488,8 @@ router.post(
       const summarizeOk = summarizeRes?.data?.statusCode === 200;
       const analyzeOk =
         chat_mode !== "dream" || analyzeRes?.data?.statusCode === 200;
+      const isBrevityError =
+        chat_mode === "dream" && analyzeRes?.data?.statusCode === 400;
 
       const verifyChatStillExists = await db.chatSession.findUnique({
         where: { sessionId, userId: userPayload.id },
@@ -459,7 +500,7 @@ router.post(
         return;
       }
 
-      if (summarizeOk && analyzeOk) {
+      if (summarizeOk && (analyzeOk || isBrevityError)) {
         const { summary: memorySummary } = summarizeRes?.data?.data;
         await db.chatSession.update({
           where: { sessionId, userId: userPayload.id },
@@ -500,47 +541,81 @@ router.post(
         }
 
         if (foundChat.type === "dream_description") {
-          const {
-            title,
-            shortText,
-            dreamDescription,
-            themes,
-            visualSymbols,
-            summary: {
-              dreamEntry,
-              summarizedAnalysis,
-              thoughtReflection,
-              alignedAction,
-            },
-            tones,
-          } = analyzeRes?.data?.data;
-          const toneNames = tones.map((t: objectData) => t.name.toLowerCase());
-          const themeNames = themes.map((t: objectData) =>
-            t.name.toLowerCase()
-          );
-          const visualNames = visualSymbols.map((v: objectData) =>
-            v.name.toLowerCase()
-          );
-          const allSymbols = [
-            ...tones.map((t: objectData) => ({
-              name: t.name.toLowerCase(),
-              description: t.description,
-              manifests: t.manifests,
-              triggers: t.triggers,
-            })),
-            ...themes.map((t: objectData) => ({
-              name: t.name.toLowerCase(),
-              description: t.description,
-              manifests: t.manifests,
-              triggers: t.triggers,
-            })),
-            ...visualSymbols.map((v: objectData) => ({
-              name: v.name.toLowerCase(),
-              description: v.description,
-              manifests: v.manifests,
-              triggers: v.triggers,
-            })),
-          ];
+          const isFull = analyzeOk;
+          let titleVal = "";
+          let shortTextVal = "";
+          let dreamEntryVal = "";
+          let summarizedAnalysisVal = "";
+          let thoughtReflectionVal = "";
+          let alignedActionVal = "";
+          let descriptionVal = "";
+          let themeNames: string[] = [];
+          let visualNames: string[] = [];
+          let toneNames: string[] = [];
+          let allSymbols: any[] = [];
+
+          if (isFull) {
+            const {
+              title,
+              shortText,
+              dreamDescription,
+              themes,
+              visualSymbols,
+              summary: {
+                dreamEntry,
+                summarizedAnalysis,
+                thoughtReflection,
+                alignedAction,
+              },
+              tones,
+            } = analyzeRes?.data?.data;
+
+            titleVal = title;
+            shortTextVal = shortText;
+            dreamEntryVal = dreamEntry;
+            summarizedAnalysisVal = summarizedAnalysis;
+            thoughtReflectionVal = thoughtReflection;
+            alignedActionVal = alignedAction;
+            descriptionVal = dreamDescription;
+            toneNames = tones.map((t: objectData) => t.name.toLowerCase());
+            themeNames = themes.map((t: objectData) => t.name.toLowerCase());
+            visualNames = visualSymbols.map((v: objectData) =>
+              v.name.toLowerCase()
+            );
+            allSymbols = [
+              ...tones.map((t: objectData) => ({
+                name: t.name.toLowerCase(),
+                description: t.description,
+                manifests: t.manifests,
+                triggers: t.triggers,
+              })),
+              ...themes.map((t: objectData) => ({
+                name: t.name.toLowerCase(),
+                description: t.description,
+                manifests: t.manifests,
+                triggers: t.triggers,
+              })),
+              ...visualSymbols.map((v: objectData) => ({
+                name: v.name.toLowerCase(),
+                description: v.description,
+                manifests: v.manifests,
+                triggers: v.triggers,
+              })),
+            ];
+          } else {
+            titleVal = "Dream - " + moment().tz(foundUser.timeZone).format("DD MMM YYYY");
+            shortTextVal = "NA";
+            dreamEntryVal = messages.find((m: any) => m.isUser)?.query || "No dream details detected";
+            summarizedAnalysisVal = "No summary available";
+            thoughtReflectionVal = "NA";
+            alignedActionVal = "NA";
+            descriptionVal = "NA";
+            toneNames = [];
+            themeNames = [];
+            visualNames = [];
+            allSymbols = [];
+          }
+
           const existingDream = await db.dreamLog.findFirst({
             where: { userId: userPayload.id, chatSessionId: foundChat.id },
             select: {
@@ -555,16 +630,17 @@ router.post(
               data: {
                 userId: userPayload.id,
                 chatSessionId: foundChat.id,
-                title,
-                shortText,
-                dreamEntry,
-                summarizedAnalysis,
-                thoughtReflection,
-                alignedAction,
-                description: dreamDescription,
+                title: titleVal,
+                shortText: shortTextVal,
+                dreamEntry: dreamEntryVal,
+                summarizedAnalysis: summarizedAnalysisVal,
+                thoughtReflection: thoughtReflectionVal,
+                alignedAction: alignedActionVal,
+                description: descriptionVal,
                 themes: themeNames,
                 visualSymbols: visualNames,
                 tones: toneNames,
+                isFullContent: isFull,
               },
             });
             for (const {
@@ -603,16 +679,17 @@ router.post(
             await db.dreamLog.update({
               where: { id: existingDream.id },
               data: {
-                title,
-                shortText,
-                dreamEntry,
-                summarizedAnalysis,
-                thoughtReflection,
-                alignedAction,
-                description: dreamDescription,
+                title: titleVal,
+                shortText: shortTextVal,
+                dreamEntry: dreamEntryVal,
+                summarizedAnalysis: summarizedAnalysisVal,
+                thoughtReflection: thoughtReflectionVal,
+                alignedAction: alignedActionVal,
+                description: descriptionVal,
                 themes: themeNames,
                 visualSymbols: visualNames,
                 tones: toneNames,
+                isFullContent: isFull,
               },
             });
             for (const name of oldNames) {
@@ -689,6 +766,19 @@ router.post(
       }
     } catch (error: any) {
       console.log(error);
+      // Update DB so session doesn't get stuck in PROCESSING on crash
+      try {
+        await db.chatSession.update({
+          where: { sessionId, userId: (req as any).user?.id },
+          data: {
+            endChatStatus: false,
+            errorMessage: error?.message || "Internal server error",
+            statusCode: "500",
+          },
+        });
+      } catch (dbError) {
+        console.log("DB update failed in catch block:", dbError);
+      }
       sendResponse(res, 500, error?.message);
       return;
     }
@@ -857,4 +947,204 @@ router.post(
   }
 );
 
+router.post(
+  "/force-insight",
+  verifyToken,
+  zValidator(forceInsightSchema),
+  async (req: Request, res: Response): Promise<void> => {
+    const { sessionId } = req.body;
+    try {
+      const userPayload = (req as any).user;
+
+      const foundUser = await db.user.findUnique({
+        where: { id: userPayload.id },
+      });
+      if (!foundUser) {
+        sendResponse(res, 404, "User not found");
+        return;
+      }
+
+      const foundChat = await db.chatSession.findUnique({
+        where: { sessionId, userId: userPayload.id },
+      });
+      if (!foundChat) {
+        sendResponse(res, 404, "Chat session not found or unauthorized");
+        return;
+      }
+
+      // Fetch the existing dream log (must have isFullContent: false)
+      const existingDream = await db.dreamLog.findFirst({
+        where: { userId: userPayload.id, chatSessionId: foundChat.id },
+        select: {
+          id: true,
+          tones: true,
+          themes: true,
+          visualSymbols: true,
+          isFullContent: true,
+        },
+      });
+
+      if (!existingDream) {
+        sendResponse(res, 404, "Dream log not found for this session");
+        return;
+      }
+
+      if (existingDream.isFullContent) {
+        sendResponse(res, 400, "Dream log already has full insights");
+        return;
+      }
+
+      // Build payload from stored chats
+      const storedChats = foundChat.chats as { query: string; response: string }[];
+      const messages = storedChats.map((c) => ({
+        query: c.query,
+        response: c.response,
+        isUser: true,
+      }));
+
+      const payload = {
+        user_id: userPayload.id,
+        user_type: "free",
+        messages,
+        model: "",
+      };
+
+      // Set PROCESSING status so frontend knows it's in progress
+      await db.chatSession.update({
+        where: { sessionId, userId: userPayload.id },
+        data: { statusCode: "processing" },
+      });
+
+      // Call Python /chat/analyze-force
+      const analyzeRes = await aiClient.post(`/chat/analyze-force`, payload);
+      const analyzeOk = analyzeRes?.data?.statusCode === 200;
+
+      if (!analyzeOk) {
+        const status = analyzeRes?.data?.statusCode || 500;
+        const message = analyzeRes?.data?.message || "Force analysis failed";
+
+        await db.chatSession.update({
+          where: { sessionId, userId: userPayload.id },
+          data: {
+            statusCode: String(status),
+            errorMessage: message,
+          },
+        });
+
+        sendResponse(res, status, message);
+        return;
+      }
+
+      const {
+        title,
+        shortText,
+        dreamDescription,
+        themes,
+        visualSymbols,
+        summary: {
+          dreamEntry,
+          summarizedAnalysis,
+          thoughtReflection,
+          alignedAction,
+        },
+        tones,
+      } = analyzeRes?.data?.data;
+
+      const toneNames = tones.map((t: objectData) => t.name.toLowerCase());
+      const themeNames = themes.map((t: objectData) => t.name.toLowerCase());
+      const visualNames = visualSymbols.map((v: objectData) => v.name.toLowerCase());
+      const allSymbols = [
+        ...tones.map((t: objectData) => ({
+          name: t.name.toLowerCase(),
+          description: t.description,
+          manifests: t.manifests,
+          triggers: t.triggers,
+        })),
+        ...themes.map((t: objectData) => ({
+          name: t.name.toLowerCase(),
+          description: t.description,
+          manifests: t.manifests,
+          triggers: t.triggers,
+        })),
+        ...visualSymbols.map((v: objectData) => ({
+          name: v.name.toLowerCase(),
+          description: v.description,
+          manifests: v.manifests,
+          triggers: v.triggers,
+        })),
+      ];
+
+      // Update dream log with full insights
+      await db.dreamLog.update({
+        where: { id: existingDream.id },
+        data: {
+          title,
+          shortText,
+          dreamEntry,
+          summarizedAnalysis,
+          thoughtReflection,
+          alignedAction,
+          description: dreamDescription,
+          themes: themeNames,
+          visualSymbols: visualNames,
+          tones: toneNames,
+          isFullContent: true,
+        },
+      });
+
+      // Remove old symbol appearances (they were empty before so skip decrement)
+      // Add new symbol appearances
+      for (const { name, description, manifests, triggers } of allSymbols) {
+        const existing = await db.symbol.findFirst({
+          where: { userId: userPayload.id, symbolName: name },
+        });
+        if (existing) {
+          await db.symbol.update({
+            where: { id: existing.id },
+            data: { appearances: existing.appearances + 1 },
+          });
+        } else {
+          await db.symbol.create({
+            data: {
+              userId: userPayload.id,
+              symbolName: name,
+              symbolDescription: description,
+              manifests,
+              triggers,
+              appearances: 1,
+            },
+          });
+        }
+      }
+
+      // Clear PROCESSING status on success
+      await db.chatSession.update({
+        where: { sessionId, userId: userPayload.id },
+        data: {
+          statusCode: null,
+          errorMessage: null,
+        },
+      });
+
+      return sendResponse(res, 200, "Force insight generated successfully!");
+    } catch (error: any) {
+      console.log(error);
+      try {
+        await db.chatSession.update({
+          where: { sessionId, userId: (req as any).user?.id },
+          data: {
+            statusCode: "500",
+            errorMessage: error?.message || "Internal server error",
+          },
+        });
+      } catch (dbError) {
+        console.log("DB update failed in catch block of force-insight:", dbError);
+      }
+      sendResponse(res, 500, error?.message);
+      return;
+    }
+  }
+);
+
 export default router;
+

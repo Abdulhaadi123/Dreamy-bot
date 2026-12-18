@@ -131,6 +131,7 @@ model DreamLog {
   tones         String[]
 
   dreamDate DateTime @default(now())
+  isFullContent Boolean @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 

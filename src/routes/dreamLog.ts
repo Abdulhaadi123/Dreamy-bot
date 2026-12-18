@@ -4,6 +4,7 @@ const router = express.Router();
 import db from "../lib/db";
 import { zValidator } from "../utils/validator-wrapper";
 import { sendResponse } from "../utils/response";
+import { withAppSafeAnalysisLists } from "../utils/dreamLogResponse";
 import { verifyToken } from "../middleware/verifyToken";
 import {
   allSymbolSchema,
@@ -38,7 +39,7 @@ router.get(
         where: { userId: userPayload.id },
       });
 
-      const dreamLogs = await db.dreamLog.findMany({
+      const dreamLogsRaw = await db.dreamLog.findMany({
         where: { userId: userPayload.id },
         orderBy: { createdAt: "desc" },
         skip,
@@ -51,7 +52,21 @@ router.get(
           createdAt: true,
           chatSessionId: true,
           summarizedAnalysis: true,
+          isFullContent: true,
+          chatSession: {
+            select: {
+              statusCode: true,
+            },
+          },
         },
+      });
+
+      const dreamLogs = dreamLogsRaw.map((log) => {
+        const { chatSession, ...rest } = log;
+        return {
+          ...rest,
+          statusCode: chatSession?.statusCode || null,
+        };
       });
 
       const totalPages = Math.ceil(total / limit);
@@ -166,6 +181,7 @@ router.get(
           createdAt: true,
           chatSessionId: true,
           dreamDate: true,
+          isFullContent: true,
         },
       });
 
@@ -188,7 +204,7 @@ router.get(
       }
 
       return sendResponse(res, 200, "Details fetched", {
-        dreamLog: foundDreamLog,
+        dreamLog: withAppSafeAnalysisLists(foundDreamLog),
         sessionId: foundChat.sessionId,
         type: foundChat.type,
         chats: foundChat.chats,

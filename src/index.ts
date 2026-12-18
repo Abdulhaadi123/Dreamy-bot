@@ -21,11 +21,7 @@ app.set("trust proxy", true);
 
 app.use(
   cors({
-    origin: [
-      "http://localhost:5173",
-      "https://dreamy-bot.netlify.app",
-      "https://admin-dreamy-bot.sparkixtech.com",
-    ],
+    origin: ["http://localhost:5173", "https://dreamy-bot.netlify.app"],
   })
 );
 
@@ -44,7 +40,7 @@ app.use("/ip-manage", ipManage);
 app.use("/preorder-user", preOrderUser);
 app.use("/ai-config", aiConfig);
 app.use("/blocked-ip", blockedIp);
-
+ 
 app.use((req, res, next) => {
   const start = Date.now();
 

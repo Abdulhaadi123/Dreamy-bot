@@ -124,3 +124,9 @@ export const endChatSchema = z.object({
     )
     .min(1, { message: "At least one message must be provided" }),
 });
+
+export const forceInsightSchema = z.object({
+  sessionId: preprocessString(
+    "Session ID is required and must be string!"
+  ).pipe(sessionIdValidator),
+});

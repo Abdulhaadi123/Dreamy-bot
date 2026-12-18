@@ -3,8 +3,8 @@
   "version": "1.0.0",
   "main": "index.js",
   "scripts": {
-    "start": "dotenv -e env/.env.production -- ts-node src/index.ts",
-    "dev": "dotenv -e env/.env.production -- nodemon --exec ts-node src/index.ts",
+    "start": "dotenv -e env/.env.localhost -- ts-node src/index.ts",
+    "dev": "dotenv -e env/.env.localhost -- nodemon --exec ts-node src/index.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "sync:data": "ts-node scripts/sync-data.ts",
