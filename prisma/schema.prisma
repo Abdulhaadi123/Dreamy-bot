@@ -1,0 +1,278 @@
+generator client {
+  provider      = "prisma-client-js"
+  output        = "../generated"
+  binaryTargets = ["native", "windows", "debian-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id                      String    @id @default(cuid())
+  email                   String    @unique
+  password                String
+  createdAt               DateTime  @default(now())
+  updatedAt               DateTime  @updatedAt
+  birthday                DateTime?
+  firstName               String    @db.VarChar(50)
+  forgotPasswordCode      String    @default("0")
+  gender                  String?
+  lastName                String    @db.VarChar(50)
+  verificationCode        String    @default("0")
+  verificationCodeExpires String?
+  verified                Boolean   @default(false)
+  profilePic              String?
+  isAdmin                 Boolean   @default(false)
+  timeZone                String    @db.VarChar(50)
+  onBoardingSummary       String?
+  status                  Boolean   @default(true)
+  termsConsent            Boolean   @default(false)
+  termsConsentAt          DateTime?
+
+  subscribedPlans UserSubscription[] // relation
+  transactions    Transaction[] // relation
+  chatSessions    ChatSession[] // relation
+  memories        MemoryBank[] // relation
+  dreamLogs       DreamLog[] // relation
+  symbols         Symbol[] // relation
+  IpManage        IpManage[]
+  pdfExports      PdfExport[]
+}
+
+model UserSubscription {
+  id            String   @id @default(cuid())
+  appUserId     String
+  productId     String
+  purchasedAt   DateTime
+  expirationAt  DateTime
+  environment   String
+  transactionId String
+  price         Float
+  store         String
+  renewalNumber Int
+  type          String
+  status        Boolean  @default(true)
+  createdAt     DateTime @default(now())
+
+  user         User          @relation(fields: [appUserId], references: [id], onDelete: Cascade)
+  transactions Transaction[] // reverse relation
+}
+
+model Transaction {
+  id                 String   @id @default(cuid())
+  appUserId          String?
+  userSubscriptionId String?
+  productId          String
+  environment        String
+  transactionId      String
+  price              Float
+  renewalNumber      Int
+  type               String
+  createdAt          DateTime @default(now())
+
+  user         User?             @relation(fields: [appUserId], references: [id], onDelete: SetNull)
+  subscription UserSubscription? @relation(fields: [userSubscriptionId], references: [id], onDelete: SetNull)
+}
+
+enum ChatType {
+  dream_description
+  walking_life_context
+}
+
+model ChatSession {
+  id            String   @id @default(cuid())
+  userId        String?
+  sessionId     String   @unique
+  type          ChatType
+  chats         Json
+  memorySummary String?
+  endChatStatus Boolean  @default(false)
+  statusCode    String?
+  errorMessage  String?
+  userIP        String?
+  createdAt     DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  dreamLogs  DreamLog[] // relation
+  pdfExports PdfExport[]
+}
+
+model MemoryBank {
+  id        String   @id @default(cuid())
+  userId    String
+  date      DateTime
+  summary   String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, date])
+}
+
+model DreamLog {
+  id            String @id @default(cuid())
+  userId        String
+  chatSessionId String
+
+  title              String
+  shortText          String
+  dreamEntry         String
+  summarizedAnalysis String
+  thoughtReflection  String
+  alignedAction      String
+  description        String
+
+  themes        String[]
+  visualSymbols String[]
+  tones         String[]
+
+  dreamDate DateTime @default(now())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  chatSession ChatSession @relation(fields: [chatSessionId], references: [id], onDelete: Cascade)
+}
+
+model Symbol {
+  id                String @id @default(cuid())
+  userId            String
+  symbolName        String
+  symbolDescription String
+  appearances       Int    @default(1)
+  manifests         String
+  triggers          String
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+enum System {
+  ios
+  android
+}
+
+model PreOrderUser {
+  id               String   @id @default(cuid())
+  firstName        String   @db.VarChar(50)
+  lastName         String   @db.VarChar(50)
+  email            String   @unique
+  system           System
+  termLengthMonths Int
+  country          String
+  usedPlan         Boolean  @default(false)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+}
+
+model IpManage {
+  id        String   @id @default(cuid())
+  userId    String
+  ipAddress String   @db.VarChar(64)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, ipAddress])
+}
+
+model AiConfiguration {
+  id                String   @id @default(uuid())
+  promptTitle       String
+  promptSlug        String   @unique
+  model             String
+  systemPrompt      String
+  maxTokens         Int      @default(0)
+  temperature       Float    @default(0.7)
+  topP              Float    @default(1.0)
+  topK              Int      @default(0)
+  frequencyPenalty  Float    @default(0.0)
+  presencePenalty   Float    @default(0.0)
+  repetitionPenalty Float    @default(0.0)
+  minP              Float    @default(0.0)
+  topA              Float    @default(0.0)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  revisions AiConfigRevision[]
+}
+
+model AiConfigRevision {
+  id                String   @id @default(uuid())
+  configId          String
+  changedBy         String // User ID or email of the admin who made the change
+  changesSummary    String? // JSON string of what changed
+  promptTitle       String?
+  model             String?
+  systemPrompt      String?
+  maxTokens         Int?
+  temperature       Float?
+  topP              Float?
+  topK              Int?
+  frequencyPenalty  Float?
+  presencePenalty   Float?
+  repetitionPenalty Float?
+  minP              Float?
+  topA              Float?
+  createdAt         DateTime @default(now())
+
+  configuration AiConfiguration @relation(fields: [configId], references: [id], onDelete: Cascade)
+}
+
+model AiModels {
+  id                   String @id @default(uuid())
+  modelName            String
+  modelCode            String
+  maxTokens            Int    @default(8192)
+  maxTemperature       Float  @default(2.0)
+  maxTopP              Float  @default(1.0)
+  maxTopK              Int    @default(64)
+  maxFrequencyPenalty  Float  @default(2.0)
+  maxPresencePenalty   Float  @default(2.0)
+  maxRepetitionPenalty Float  @default(2.0)
+  maxMinP              Float  @default(1.0)
+  maxTopA              Float  @default(1.0)
+}
+
+model BlockedIp {
+  id        String   @id @default(cuid())
+  ipAddress String   @unique @db.VarChar(64)
+  blockedBy String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+enum PdfExportStatus {
+  pending
+  processing
+  completed
+  failed
+}
+
+model PdfExport {
+  id               String          @id @default(cuid())
+  userId           String
+  chatSessionId    String
+  status           PdfExportStatus @default(pending)
+  pdfUrl           String?
+  errorMessage     String?
+  sessionUpdatedAt DateTime // Track when chat was last updated
+  createdAt        DateTime        @default(now())
+  completedAt      DateTime?
+
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  chatSession ChatSession @relation(fields: [chatSessionId], references: [id], onDelete: Cascade)
+
+  @@unique([chatSessionId, sessionUpdatedAt])
+  @@index([userId])
+  @@index([chatSessionId])
+}

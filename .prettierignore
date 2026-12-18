@@ -1,0 +1,25 @@
+# Dependencies
+node_modules
+
+# Build outputs
+dist
+generated
+
+# Logs
+*.log
+
+# Environment files
+.env
+.env.*
+
+# Git
+.git
+
+# IDE
+.idea
+
+# Other
+coverage
+*.min.js
+*.min.css
+package-lock.json
